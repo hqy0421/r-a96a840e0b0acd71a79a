@@ -1,7 +1,11 @@
 use phasecompass::clock::{ClockConfig, DisciplinedClock};
 use phasecompass::correlate::TimestampSample;
+use phasecompass::elect::ElectionConfig;
+use phasecompass::lab::run_scenario;
 use phasecompass::servo::{AdjustmentKind, Estimate};
-use phasecompass::trace::{migrate_v1_to_v2, TraceEvent, TraceReader, TraceVersion, TraceWriter};
+use phasecompass::trace::{
+    migrate_v1_to_v2, verify_election_replay, TraceEvent, TraceReader, TraceVersion, TraceWriter,
+};
 use phasecompass::{ClockDomain, ExchangeKey, LockState, SourceId, Timestamp};
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -44,4 +48,33 @@ fn clock_evidence_is_bound_to_published_revision() {
     assert_eq!(evidence.estimate_revision, 17);
     assert_eq!(evidence.source, SourceId::from_u64(3));
     assert_eq!(evidence.election_epoch, 4);
+}
+
+#[test]
+fn reordered_capture_replays_to_the_same_source_and_candidate_set() {
+    let path = temp("reorder");
+    let report = run_scenario("reorder", Some(&path)).unwrap();
+    assert!(report.late_announces >= 1);
+
+    let records = TraceReader::open(&path).unwrap().read_all().unwrap();
+
+    // The capture retains the late and duplicate announces instead of dropping them.
+    let late = records.iter().filter(|record| matches!(
+        &record.event,
+        TraceEvent::Announce(observed) if observed.ignored.is_some()
+    )).count();
+    assert!(late >= 2);
+
+    // Every election decision has a matching candidate-set evidence record.
+    let elections = records.iter().filter(|record| matches!(record.event, TraceEvent::Election(_))).count();
+    let candidate_sets = records.iter().filter(|record| matches!(record.event, TraceEvent::CandidateSet { .. })).count();
+    assert_eq!(elections, candidate_sets);
+
+    // Re-driving the recorded input stream reproduces every decision and set.
+    let config = ElectionConfig { qualify_announces: 2, timeout_multiplier: 3, switch_holdoff_ns: 0 };
+    let replay = verify_election_replay(&records, config).unwrap();
+    assert!(replay.reproduced, "replay checks: {:?}", replay.checks);
+    assert_eq!(replay.decision_events, report.elections.len());
+
+    let _ = std::fs::remove_file(path);
 }

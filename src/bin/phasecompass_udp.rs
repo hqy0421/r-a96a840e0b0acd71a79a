@@ -34,7 +34,7 @@ fn master(address: SocketAddr) -> Result<()> {
     let source = SourceId::from_u64(0x7068_6173_6563_6f6d);
     let header = Header { domain: 7, sequence, source, flags: Header::UNICAST, correction_nanos: 0 };
     let reply = match &request {
-        Message::Announce { .. } => Message::Announce { header, quality: ClockQuality::default(), announce_interval_ms: 250 },
+        Message::Announce { .. } => Message::Announce { header, quality: ClockQuality::default(), announce_interval_ms: 250, origin: Timestamp::new(ClockDomain::Realtime, now_ns()) },
         Message::DelayReq { .. } => Message::DelayResp { header, request_received_at: Timestamp::new(ClockDomain::Realtime, now_ns()), requester },
         _ => return Err(Error::InvalidData("master expected Announce or DelayReq".into())),
     };

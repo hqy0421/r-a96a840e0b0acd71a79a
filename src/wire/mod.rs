@@ -39,7 +39,7 @@ impl Default for ClockQuality {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Message {
-    Announce { header: Header, quality: ClockQuality, announce_interval_ms: u32 },
+    Announce { header: Header, quality: ClockQuality, announce_interval_ms: u32, origin: Timestamp },
     Sync { header: Header, origin: Option<Timestamp> },
     FollowUp { header: Header, precise_origin: Timestamp },
     DelayReq { header: Header, sent_at: Timestamp },
@@ -84,7 +84,7 @@ pub fn encode(message: &Message) -> Vec<u8> {
     out.extend_from_slice(&header.correction_nanos.to_be_bytes());
     out.extend_from_slice(&0u32.to_be_bytes());
     match message {
-        Message::Announce { quality, announce_interval_ms, .. } => {
+        Message::Announce { quality, announce_interval_ms, origin, .. } => {
             out.push(quality.priority1);
             out.push(quality.class);
             out.push(quality.accuracy);
@@ -92,6 +92,7 @@ pub fn encode(message: &Message) -> Vec<u8> {
             out.extend_from_slice(&quality.variance.to_be_bytes());
             out.extend_from_slice(&quality.steps_removed.to_be_bytes());
             out.extend_from_slice(&announce_interval_ms.to_be_bytes());
+            put_timestamp(&mut out, *origin);
         }
         Message::Sync { origin, .. } => {
             out.push(origin.is_some() as u8);
@@ -145,7 +146,7 @@ pub fn decode(frame: &[u8]) -> Result<Message> {
     let payload = &frame[HEADER_LEN..body_end];
     match kind {
         1 => {
-            if payload.len() != 12 { return Err(Error::InvalidFrame("announce length")); }
+            if payload.len() != 21 { return Err(Error::InvalidFrame("announce length")); }
             Ok(Message::Announce {
                 header,
                 quality: ClockQuality {
@@ -154,6 +155,7 @@ pub fn decode(frame: &[u8]) -> Result<Message> {
                     steps_removed: u16::from_be_bytes(payload[6..8].try_into().unwrap()),
                 },
                 announce_interval_ms: u32::from_be_bytes(payload[8..12].try_into().unwrap()),
+                origin: read_timestamp(&payload[12..21])?,
             })
         }
         2 => {
@@ -243,7 +245,7 @@ mod tests {
     fn every_message_round_trips() {
         let ts = Timestamp::new(ClockDomain::Simulated, 1234);
         let messages = vec![
-            Message::Announce { header: header(), quality: ClockQuality::default(), announce_interval_ms: 250 },
+            Message::Announce { header: header(), quality: ClockQuality::default(), announce_interval_ms: 250, origin: ts },
             Message::Sync { header: header(), origin: None },
             Message::Sync { header: header(), origin: Some(ts) },
             Message::FollowUp { header: header(), precise_origin: ts },
